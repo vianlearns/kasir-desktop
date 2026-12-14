@@ -5,7 +5,7 @@ from decimal import Decimal
 from html import escape
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QTextDocument
+from PySide6.QtGui import QColor, QTextDocument
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -98,12 +98,34 @@ def setup_table(table: QTableWidget, headers: list[str]) -> QTableWidget:
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setShowGrid(False)
     table.setMinimumHeight(240)
+    table.verticalHeader().setDefaultSectionSize(40)
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
     table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
     return table
 
 
-def set_rows(table: QTableWidget, rows: list[list[object]], hidden_cols: tuple[int, ...] = ()) -> None:
+def set_rows(
+    table: QTableWidget,
+    rows: list[list[object]],
+    hidden_cols: tuple[int, ...] = (),
+    empty_text: str = "Belum ada data.",
+) -> None:
+    table.clearSpans()
+    for c in hidden_cols:
+        table.setColumnHidden(c, True)
+    if not rows:
+        table.setRowCount(1)
+        visible_cols = [c for c in range(table.columnCount()) if not table.isColumnHidden(c)]
+        if visible_cols:
+            first, last = visible_cols[0], visible_cols[-1]
+            item = QTableWidgetItem(empty_text)
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            item.setForeground(QColor("#6B6B6B"))
+            table.setItem(0, first, item)
+            if last > first:
+                table.setSpan(0, first, 1, last - first + 1)
+        return
     table.setRowCount(len(rows))
     for r, row in enumerate(rows):
         for c, value in enumerate(row):
@@ -111,8 +133,6 @@ def set_rows(table: QTableWidget, rows: list[list[object]], hidden_cols: tuple[i
             if c in (0, *hidden_cols):
                 item.setData(Qt.ItemDataRole.UserRole, value)
             table.setItem(r, c, item)
-    for c in hidden_cols:
-        table.setColumnHidden(c, True)
 
 
 def selected_id(table: QTableWidget) -> int | None:
@@ -509,11 +529,11 @@ class MainWindow(QMainWindow):
         "settings": ("Pengaturan toko", "Identitas toko, pajak, dan teks struk"),
         "audit": ("Audit & backup", "Telusuri aktivitas dan kelola salinan data lokal"),
     }
-    NAV_ITEMS = [
-        ("dashboard", "⌂", "Dashboard"), ("pos", "▣", "Kasir"), ("sales", "▤", "Transaksi"),
-        ("products", "◇", "Produk"), ("inventory", "▦", "Persediaan"), ("purchases", "＋", "Pembelian"),
-        ("suppliers", "♧", "Pemasok"), ("expenses", "↗", "Pengeluaran"), ("shifts", "◷", "Shift kasir"),
-        ("reports", "▥", "Laporan"), ("users", "♙", "Pengguna"), ("settings", "⚙", "Pengaturan toko"), ("audit", "≡", "Audit & backup"),
+    NAV_GROUPS = [
+        ("RINGKASAN", (("dashboard", "Dashboard"),)),
+        ("OPERASIONAL", (("pos", "Kasir"), ("sales", "Transaksi"), ("shifts", "Shift kasir"), ("expenses", "Pengeluaran"))),
+        ("DATA USAHA", (("products", "Produk"), ("inventory", "Persediaan"), ("purchases", "Pembelian"), ("suppliers", "Pemasok"))),
+        ("PENGELOLAAN", (("reports", "Laporan"), ("users", "Pengguna"), ("settings", "Pengaturan toko"), ("audit", "Audit & backup"))),
     ]
 
     def __init__(self, user: User):
@@ -534,32 +554,50 @@ class MainWindow(QMainWindow):
         self.sidebar.setObjectName("sidebar")
         self.sidebar.setFixedWidth(232)
         side = QVBoxLayout(self.sidebar)
-        side.setContentsMargins(14, 20, 14, 16)
-        side.setSpacing(5)
-        brand = QLabel("◈  KASIR DESKTOP")
+        side.setContentsMargins(16, 20, 16, 16)
+        side.setSpacing(6)
+        brand = QLabel("KASIR DESKTOP")
         brand.setObjectName("brand")
         side.addWidget(brand)
-        side.addWidget(QLabel(f"VERSI {APP_VERSION}"), alignment=Qt.AlignmentFlag.AlignLeft)
-        side.addSpacing(20)
-        side.addWidget(QLabel("MENU UTAMA"), alignment=Qt.AlignmentFlag.AlignLeft)
-        side.addSpacing(4)
+        version = QLabel(f"Versi {APP_VERSION}")
+        version.setObjectName("sidebarMeta")
+        side.addWidget(version)
+        side.addSpacing(16)
         self.nav_buttons: dict[str, QPushButton] = {}
         allowed = self.allowed_pages()
-        for key, icon, label in self.NAV_ITEMS:
-            if key not in allowed:
+        nav_content = QWidget()
+        nav_layout = QVBoxLayout(nav_content)
+        nav_layout.setContentsMargins(0, 0, 0, 0)
+        nav_layout.setSpacing(3)
+        for group_name, items in self.NAV_GROUPS:
+            visible_items = [(key, label) for key, label in items if key in allowed]
+            if not visible_items:
                 continue
-            b = QPushButton(f"{icon}    {label}")
-            b.setObjectName("navButton")
-            b.setCheckable(True)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.clicked.connect(lambda checked=False, k=key: self.show_page(k))
-            self.nav_buttons[key] = b
-            side.addWidget(b)
-        side.addStretch()
+            group_label = QLabel(group_name)
+            group_label.setObjectName("navGroupTitle")
+            nav_layout.addWidget(group_label)
+            for key, label in visible_items:
+                b = QPushButton(label)
+                b.setObjectName("navButton")
+                b.setMinimumHeight(38)
+                b.setCheckable(True)
+                b.setCursor(Qt.CursorShape.PointingHandCursor)
+                b.clicked.connect(lambda checked=False, k=key: self.show_page(k))
+                self.nav_buttons[key] = b
+                nav_layout.addWidget(b)
+            nav_layout.addSpacing(11)
+        nav_layout.addStretch()
+        nav_scroll = QScrollArea()
+        nav_scroll.setObjectName("navScroll")
+        nav_scroll.setWidgetResizable(True)
+        nav_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav_scroll.setWidget(nav_content)
+        side.addWidget(nav_scroll, 1)
         who = QLabel(f"{user.name}\n{user.role}")
         who.setObjectName("userChip")
         side.addWidget(who)
-        logout = QPushButton("↪   Keluar")
+        logout = QPushButton("Keluar")
         logout.setObjectName("logoutButton")
         logout.clicked.connect(self.do_logout)
         side.addWidget(logout)
@@ -574,11 +612,14 @@ class MainWindow(QMainWindow):
         self.breadcrumb.setObjectName("muted")
         top.addWidget(self.breadcrumb)
         top.addStretch()
-        self.clock = QLabel(datetime.now().strftime("%A, %d %B %Y"))
+        now = datetime.now()
+        weekdays = ("Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu")
+        months = ("Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember")
+        self.clock = QLabel(f"{weekdays[now.weekday()]}, {now.day} {months[now.month - 1]} {now.year}")
         self.clock.setObjectName("muted")
         top.addWidget(self.clock)
         top.addSpacing(16)
-        online = QLabel("●  Offline · lokal")
+        online = QLabel("Offline · lokal")
         online.setObjectName("statusPill")
         top.addWidget(online)
         content_layout.addLayout(top)
@@ -663,12 +704,13 @@ class MainWindow(QMainWindow):
             methods[key]()
 
     def build_dashboard(self):
-        layout = self.base_page("dashboard")
+        open_pos = btn("Buka kasir", primary=True)
+        open_pos.clicked.connect(lambda: self.show_page("pos"))
+        layout = self.base_page("dashboard", open_pos)
         grid = QGridLayout()
         grid.setSpacing(14)
-        for index, (name, label, color) in enumerate([("sales", "Penjualan hari ini", "blue"), ("transactions", "Transaksi hari ini", "violet"), ("profit", "Laba kotor hari ini", "green"), ("low", "Stok perlu diperhatikan", "amber")]):
+        for index, (name, label) in enumerate([("sales", "Penjualan hari ini"), ("transactions", "Transaksi hari ini"), ("profit", "Laba kotor hari ini"), ("low", "Stok perlu diperhatikan")]):
             frame, box = panel()
-            frame.setProperty("card", color)
             small = QLabel(label)
             small.setObjectName("muted")
             value = QLabel("—")
@@ -969,7 +1011,12 @@ class MainWindow(QMainWindow):
         with SessionLocal() as s:
             products = s.query(Product).filter_by(active=True).order_by(Product.name).all()
             products = [x for x in products if search in x.name.lower() or search in x.sku.lower() or search in (x.barcode or "").lower()]
-            set_rows(self.pos_products, [[x.id, x.name, x.sku, svc.rupiah(x.price), f"{Decimal(x.stock):g} {x.unit}"] for x in products], (0,))
+            set_rows(
+                self.pos_products,
+                [[x.id, x.name, x.sku, svc.rupiah(x.price), f"{Decimal(x.stock):g} {x.unit}"] for x in products],
+                (0,),
+                "Produk tidak ditemukan." if search else "Belum ada produk aktif.",
+            )
 
     def add_selected_product(self):
         pid = selected_id(self.pos_products)
@@ -1579,39 +1626,48 @@ class MainWindow(QMainWindow):
 
 
 APP_STYLE = """
-QWidget { font-family: 'Segoe UI'; font-size: 10pt; color: #182b3b; }
-QMainWindow, #shell { background: #f3f6fa; }
-#sidebar { background: #132c43; color: #d8e4ef; }
-#sidebar QLabel { color: #c3d3e1; }
-#brand { color: #ffffff; font-size: 14pt; font-weight: 800; letter-spacing: 1px; }
-#sidebar QLabel[objectName="brand"] { padding: 5px 2px; }
-#sidebar QPushButton { text-align: left; border: 0; border-radius: 8px; padding: 10px 12px; color: #c8d6e3; background: transparent; font-weight: 500; }
-#sidebar QPushButton:hover { background: #1d3d59; color: white; }
-#sidebar QPushButton:checked { background: #255477; color: white; font-weight: 700; }
-#sidebar #userChip { background: #1c3b56; border-radius: 9px; padding: 11px; color: #ffffff; font-weight: 600; }
-#sidebar #logoutButton { color: #d5e1eb; }
-#muted { color: #728397; }
-#pageTitle { font-size: 22pt; font-weight: 750; color: #172d42; }
-#sectionTitle { font-size: 12pt; font-weight: 700; color: #21394e; }
-#metric { font-size: 22pt; font-weight: 750; color: #183650; }
-#metricSmall { font-size: 16pt; font-weight: 750; color: #173750; }
-#panel { background: #ffffff; border: 1px solid #e2e9f0; border-radius: 12px; }
-#panel[card="blue"] { border-top: 3px solid #4187d7; }
-#panel[card="violet"] { border-top: 3px solid #8b70d6; }
-#panel[card="green"] { border-top: 3px solid #3aaf82; }
-#panel[card="amber"] { border-top: 3px solid #e4a33e; }
-#statusPill { color: #297958; background: #e2f4eb; border-radius: 11px; padding: 6px 10px; font-weight: 600; }
-#hint { background: #eaf2fa; border-radius: 8px; color: #4b647c; padding: 10px 12px; }
-#error { color: #b64242; min-height: 20px; }
-QPushButton { background: #edf2f7; border: 1px solid #d9e1e9; border-radius: 7px; padding: 8px 13px; font-weight: 600; }
-QPushButton:hover { background: #e2ebf4; }
-QPushButton[primary="true"] { background: #236da6; color: white; border-color: #236da6; }
-QPushButton[primary="true"]:hover { background: #1c5c91; }
-QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit, QTextEdit { background: white; border: 1px solid #d5dfe8; border-radius: 6px; padding: 7px 9px; selection-background-color: #8ab8df; }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus, QTextEdit:focus { border: 1px solid #3986c4; }
-QTableWidget { background: white; border: 1px solid #e2e9f0; border-radius: 8px; gridline-color: transparent; alternate-background-color: #f7f9fb; selection-background-color: #e1effb; selection-color: #163750; }
-QHeaderView::section { background: #f0f4f8; color: #5e7184; padding: 9px; border: none; border-bottom: 1px solid #dfe6ed; font-weight: 700; }
-QTableWidget::item { padding: 6px; border-bottom: 1px solid #edf1f5; }
-QDialog { background: #f7f9fc; }
+QWidget { font-family: 'Segoe UI'; font-size: 10pt; color: #0A0A0A; }
+QMainWindow, #shell { background: #FAFAFA; }
+#sidebar { background: #FFFFFF; border-right: 1px solid #E8E8EC; }
+#brand { color: #0A0A0A; font-size: 13pt; font-weight: 700; }
+#sidebarMeta { color: #6B6B6B; font-size: 9pt; }
+#navScroll, #navScroll QWidget { background: transparent; }
+#navGroupTitle { color: #6B6B6B; font-size: 8pt; font-weight: 700; padding: 5px 10px 3px; }
+#sidebar QPushButton#navButton { text-align: left; border: 1px solid transparent; border-radius: 6px; padding: 8px 10px; color: #45454B; background: transparent; font-weight: 400; }
+#sidebar QPushButton#navButton:hover { background: #F3F3F6; color: #0A0A0A; }
+#sidebar QPushButton#navButton:checked { background: #EEEEFF; color: #4F46E5; font-weight: 700; }
+#sidebar QPushButton#navButton:focus { border: 2px solid #6366F1; }
+#sidebar #userChip { background: #F3F3F6; border: 1px solid #E8E8EC; border-radius: 8px; padding: 10px; color: #0A0A0A; font-weight: 700; }
+#sidebar #logoutButton { text-align: left; background: transparent; color: #6B6B6B; border-color: transparent; }
+#sidebar #logoutButton:hover { background: #F3F3F6; color: #0A0A0A; }
+#muted { color: #6B6B6B; }
+#pageTitle { font-size: 22pt; font-weight: 700; color: #0A0A0A; }
+#sectionTitle { font-size: 12pt; font-weight: 700; color: #0A0A0A; }
+#metric { font-size: 22pt; font-weight: 700; color: #0A0A0A; }
+#metricSmall { font-size: 16pt; font-weight: 700; color: #0A0A0A; }
+#panel { background: #FFFFFF; border: 1px solid #E8E8EC; border-radius: 12px; }
+#statusPill { color: #45454B; background: #F3F3F6; border: 1px solid #E8E8EC; border-radius: 6px; padding: 5px 9px; font-weight: 400; }
+#hint { background: #F1F1FF; border: 1px solid #E3E3FF; border-radius: 8px; color: #45454B; padding: 10px 12px; }
+#error { color: #B42318; min-height: 20px; }
+QPushButton { background: #FFFFFF; border: 1px solid #D6D6DC; border-radius: 6px; padding: 8px 13px; font-weight: 700; }
+QPushButton:hover { background: #F3F3F6; border-color: #B9BAC4; }
+QPushButton:pressed { background: #E8E8EC; }
+QPushButton:disabled { background: #F3F3F6; color: #6B6B6B; border-color: #E8E8EC; }
+QPushButton[primary="true"] { background: #5E5FE7; color: #FFFFFF; border-color: #5E5FE7; }
+QPushButton[primary="true"]:hover { background: #4F46E5; border-color: #4F46E5; }
+QPushButton[primary="true"]:disabled { background: #A5A6F2; border-color: #A5A6F2; }
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QDateEdit, QTextEdit { background: #FFFFFF; border: 1px solid #D6D6DC; border-radius: 6px; padding: 7px 9px; selection-background-color: #DCDDFB; selection-color: #0A0A0A; }
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QDateEdit:hover, QTextEdit:hover { border-color: #B9BAC4; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QDateEdit:focus, QTextEdit:focus { border: 2px solid #6366F1; }
+QTableWidget { background: #FFFFFF; border: 1px solid #E8E8EC; border-radius: 8px; gridline-color: transparent; alternate-background-color: #FAFAFC; selection-background-color: #EEEEFF; selection-color: #0A0A0A; outline: 0; }
+QTableWidget:focus { border: 2px solid #6366F1; }
+QHeaderView::section { background: #F3F3F6; color: #45454B; padding: 9px 8px; border: none; border-bottom: 1px solid #E8E8EC; font-weight: 700; }
+QTableWidget::item { padding: 6px; border-bottom: 1px solid #F0F0F3; }
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical { background: #C9C9D1; border-radius: 4px; min-height: 24px; }
+QScrollBar::handle:vertical:hover { background: #9C9CA8; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical, QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { height: 0; background: transparent; }
+QDialog { background: #FAFAFA; }
+QToolTip { color: #FFFFFF; background: #29292F; border: 1px solid #29292F; padding: 5px 7px; }
 """
 
