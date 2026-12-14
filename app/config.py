@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-
 APP_NAME = "Kasir Desktop"
 APP_VERSION = "1.0.0"
 

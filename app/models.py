@@ -3,7 +3,15 @@ from __future__ import annotations
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -91,6 +99,7 @@ class Sale(Base):
     paid: Mapped[int] = mapped_column(Integer)
     change: Mapped[int] = mapped_column(Integer)
     status: Mapped[str] = mapped_column(String(20), default="Selesai")
+    voided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     void_reason: Mapped[str] = mapped_column(Text, default="")
     items: Mapped[list[SaleItem]] = relationship(cascade="all, delete-orphan")
 

@@ -1,20 +1,42 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from html import escape
-from pathlib import Path
 
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QAction, QColor, QFont, QTextDocument
-from PySide6.QtPrintSupport import QPrinter, QPrintDialog
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QTextDocument
+from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDateEdit,
-    QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QMainWindow, QMessageBox, QPushButton, QScrollArea, QSizePolicy,
-    QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QTextBrowser,
-    QTextEdit, QVBoxLayout, QWidget, QInputDialog,
+    QAbstractItemView,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDateEdit,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextBrowser,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
 )
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
@@ -22,7 +44,21 @@ from sqlalchemy.orm import joinedload
 from . import services as svc
 from .config import APP_NAME, APP_VERSION, DATABASE_PATH
 from .database import SessionLocal, backup_database, restore_database, session_scope
-from .models import AuditLog, Category, Expense, InventoryMovement, Product, Purchase, Refund, RefundItem, Sale, SaleItem, Setting, Shift, Supplier, User
+from .models import (
+    AuditLog,
+    Category,
+    Expense,
+    InventoryMovement,
+    Product,
+    Purchase,
+    Refund,
+    RefundItem,
+    Sale,
+    SaleItem,
+    Shift,
+    Supplier,
+    User,
+)
 
 
 def btn(text: str, primary: bool = False) -> QPushButton:
@@ -135,9 +171,13 @@ class SetupDialog(QDialog):
         form = QFormLayout()
         self.name = QLineEdit()
         self.username = QLineEdit()
+        self.name.setMaxLength(100)
+        self.username.setMaxLength(60)
         self.password = QLineEdit()
+        self.password.setMaxLength(1024)
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.repeat = QLineEdit()
+        self.repeat.setMaxLength(1024)
         self.repeat.setEchoMode(QLineEdit.EchoMode.Password)
         self.password.setPlaceholderText("Minimal 8 karakter")
         form.addRow("Nama pemilik", self.name)
@@ -182,8 +222,10 @@ class LoginDialog(QDialog):
         form = QFormLayout()
         self.username = QLineEdit()
         self.username.setPlaceholderText("Username")
+        self.username.setMaxLength(60)
         self.password = QLineEdit()
         self.password.setPlaceholderText("Password")
+        self.password.setMaxLength(1024)
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         form.addRow("Username", self.username)
         form.addRow("Password", self.password)
@@ -226,10 +268,14 @@ class ProductDialog(QDialog):
         self.price, self.cost = money_input(), money_input()
         self.active = QCheckBox("Produk aktif dan dapat dijual")
         self.active.setChecked(True)
+        if product and product.category_id is None:
+            self.category.addItem("Tanpa kategori", None)
         with SessionLocal() as s:
-            categories = s.query(Category).filter_by(active=True).order_by(Category.name).all()
+            categories = s.query(Category).order_by(Category.name).all()
             for item in categories:
-                self.category.addItem(item.name, item.id)
+                if item.active or (product and item.id == product.category_id):
+                    label = item.name if item.active else f"{item.name} (nonaktif)"
+                    self.category.addItem(label, item.id)
         form.addRow("Nama produk *", self.name)
         form.addRow("SKU / kode produk *", self.sku)
         form.addRow("Barcode", self.barcode)
@@ -269,6 +315,8 @@ class SupplierDialog(QDialog):
         root = QVBoxLayout(self)
         form = QFormLayout()
         self.name, self.phone = QLineEdit(), QLineEdit()
+        self.name.setMaxLength(140)
+        self.phone.setMaxLength(50)
         self.address, self.notes = QTextEdit(), QTextEdit()
         self.address.setMaximumHeight(72)
         self.notes.setMaximumHeight(72)
@@ -343,8 +391,8 @@ class PurchaseDialog(QDialog):
         self.refresh()
 
     def refresh(self):
-        set_rows(self.table, [[x["name"], x["quantity"], svc.rupiah(x["unit_cost"]), svc.rupiah(int(Decimal(x["quantity"])*x["unit_cost"]))] for x in self.rows])
-        total = sum(int(Decimal(x["quantity"])*x["unit_cost"]) for x in self.rows)
+        set_rows(self.table, [[x["name"], x["quantity"], svc.rupiah(x["unit_cost"]), svc.rupiah(svc.money(Decimal(x["quantity"])*x["unit_cost"]))] for x in self.rows])
+        total = sum(svc.money(Decimal(x["quantity"])*x["unit_cost"]) for x in self.rows)
         self.total.setText(f"Total pembelian: {svc.rupiah(total)}")
 
     def accept(self):
@@ -388,6 +436,7 @@ class RefundDialog(QDialog):
             grid.addWidget(QLabel(f"{Decimal(sold):g}"), r, 1)
             grid.addWidget(QLabel(svc.rupiah(price)), r, 2)
             grid.addWidget(qty_box, r, 3)
+            restock.setChecked(False)
             grid.addWidget(restock, r, 4, alignment=Qt.AlignmentFlag.AlignCenter)
             self.inputs.append((item_id, qty_box, restock, Decimal(remaining)))
         scroll = QScrollArea()
@@ -396,6 +445,7 @@ class RefundDialog(QDialog):
         root.addWidget(scroll, 1)
         self.reason = QLineEdit()
         self.reason.setPlaceholderText("Alasan refund *")
+        self.reason.setMaxLength(1000)
         root.addWidget(self.reason)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel | QDialogButtonBox.StandardButton.Ok)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Setujui refund")
@@ -420,6 +470,9 @@ class UserDialog(QDialog):
         root = QVBoxLayout(self)
         form = QFormLayout()
         self.name, self.username, self.password = QLineEdit(), QLineEdit(), QLineEdit()
+        self.name.setMaxLength(100)
+        self.username.setMaxLength(60)
+        self.password.setMaxLength(1024)
         self.pin = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.password.setPlaceholderText("Minimal 8 karakter")
@@ -577,6 +630,12 @@ class MainWindow(QMainWindow):
         return widget
 
     def show_page(self, key: str):
+        try:
+            svc.require_role(self.user, "Owner", "Admin", "Kasir")
+        except Exception as exc:
+            QMessageBox.warning(self, "Sesi berakhir", f"{exc}\n\nSilakan masuk kembali.")
+            self.do_logout()
+            return
         if key not in self.allowed_pages():
             return
         self.breadcrumb.setText(self.PAGES[key][0])
@@ -695,7 +754,7 @@ class MainWindow(QMainWindow):
         self.cart_discount_button.clicked.connect(self.edit_cart_discount)
         self.cart_remove_button.clicked.connect(self.remove_cart_item)
         self.pos_discount.valueChanged.connect(self.recalculate_cart)
-        self.discount_mode.currentIndexChanged.connect(self.recalculate_cart)
+        self.discount_mode.currentIndexChanged.connect(self.discount_mode_changed)
         self.pos_paid.valueChanged.connect(self.recalculate_cart)
         main.addWidget(products_frame, 5)
         main.addWidget(cart_frame, 6)
@@ -922,15 +981,17 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "Stok kosong", "Produk ini tidak memiliki stok tersedia.")
                 return
             existing = self.cart.get(pid)
-            new_qty = (existing["quantity"] if existing else Decimal("0")) + Decimal("1")
-            if new_qty > Decimal(product.stock):
+            existing_qty = existing["quantity"] if existing else Decimal("0")
+            available = Decimal(product.stock) - existing_qty
+            if available <= 0:
                 QMessageBox.warning(self, "Stok tidak cukup", f"Stok tersedia {Decimal(product.stock):g} {product.unit}.")
                 return
+            new_qty = existing_qty + min(Decimal("1"), available)
             if existing:
                 existing["quantity"] = new_qty
             else:
                 self.cart[pid] = {"product_id": pid, "name": product.name, "sku": product.sku, "price": product.price,
-                                  "stock": Decimal(product.stock), "unit": product.unit, "quantity": Decimal("1"), "discount": 0}
+                                  "stock": Decimal(product.stock), "unit": product.unit, "quantity": new_qty, "discount": 0}
         self.recalculate_cart()
 
     def edit_cart_quantity(self):
@@ -948,13 +1009,13 @@ class MainWindow(QMainWindow):
         if pid not in self.cart:
             return
         row = self.cart[pid]
-        max_amount = int(Decimal(row["price"])*row["quantity"])
+        max_amount = svc.money(Decimal(row["price"])*row["quantity"])
         mode, ok = QInputDialog.getItem(self, "Jenis diskon produk", "Terapkan diskon sebagai:", ["Nominal rupiah", "Persentase"], 0, False)
         if not ok:
             return
         if mode == "Persentase":
             percent, ok = QInputDialog.getDouble(self, "Diskon produk", "Persentase diskon", 0, 0, 100, 2)
-            value = int((Decimal(max_amount)*Decimal(str(percent))/Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if ok else 0
+            value = svc.money(Decimal(max_amount)*Decimal(str(percent))/Decimal(100)) if ok else 0
         else:
             value, ok = QInputDialog.getInt(self, "Diskon produk", "Diskon nominal rupiah untuk baris ini", row["discount"], 0, max_amount, 1000)
         if ok:
@@ -967,26 +1028,35 @@ class MainWindow(QMainWindow):
             self.cart.pop(pid)
             self.recalculate_cart()
 
+    def discount_mode_changed(self, _index: int | None = None):
+        if self.discount_mode.currentText() == "%":
+            self.pos_discount.setRange(0, 100)
+            self.pos_discount.setSuffix(" %")
+        else:
+            self.pos_discount.setRange(0, 2_000_000_000)
+            self.pos_discount.setSuffix("  Rp")
+        self.recalculate_cart()
+
     def recalculate_cart(self):
         if not hasattr(self, "cart_table"):
             return
         rows, subtotal, item_discount = [], 0, 0
         for pid, row in self.cart.items():
-            line = int((Decimal(row["price"])*row["quantity"]).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            line = svc.money(Decimal(row["price"])*row["quantity"])
             discount = min(line, row["discount"])
             subtotal += line; item_discount += discount
             rows.append([pid, row["name"], f"{row['quantity']:g}", svc.rupiah(row["price"]), svc.rupiah(discount), svc.rupiah(line-discount)])
         set_rows(self.cart_table, rows, (0,))
         discount_base = max(0, subtotal-item_discount)
         if self.discount_mode.currentText() == "%":
-            transaction_discount = int((Decimal(discount_base)*Decimal(min(100, self.pos_discount.value()))/Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            transaction_discount = svc.money(Decimal(discount_base)*Decimal(min(100, self.pos_discount.value()))/Decimal(100))
         else:
             transaction_discount = min(self.pos_discount.value(), discount_base)
         taxable = max(0, subtotal-item_discount-transaction_discount)
         with SessionLocal() as s:
             enabled = svc.setting(s, "tax_enabled", "false") == "true"
             rate = Decimal(svc.setting(s, "tax_rate", "0") or "0") if enabled else Decimal("0")
-        tax = int((Decimal(taxable)*rate/Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            tax = svc.money(Decimal(taxable)*rate/Decimal(100))
         total = taxable+tax
         self.pos_subtotal.setText(svc.rupiah(subtotal))
         self.pos_tax.setText(f"{svc.rupiah(tax)} · {rate:g}%" if rate else svc.rupiah(0))
@@ -994,7 +1064,13 @@ class MainWindow(QMainWindow):
         self.pos_change.setText(svc.rupiah(max(0, self.pos_paid.value()-total)))
 
     def process_checkout(self):
+        if not self.cart:
+            QMessageBox.information(self, "Keranjang kosong", "Tambahkan produk sebelum memproses pembayaran.")
+            return
         if self.user.role == "Kasir":
+            if not svc.current_shift(self.user.id):
+                QMessageBox.warning(self, "Shift belum dibuka", "Buka shift kasir sebelum memproses penjualan.")
+                return
             pin, ok = QInputDialog.getText(self, "Konfirmasi kasir", "Masukkan PIN kasir untuk menyelesaikan pembayaran:", QLineEdit.EchoMode.Password)
             if not ok:
                 return
@@ -1002,9 +1078,9 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, "PIN tidak valid", "PIN salah atau sementara terkunci. Coba kembali beberapa saat lagi.")
                 return
         try:
-            discount_base = sum(int((Decimal(row["price"])*row["quantity"]).quantize(Decimal("1"), rounding=ROUND_HALF_UP))-row["discount"] for row in self.cart.values())
+            discount_base = sum(svc.money(Decimal(row["price"])*row["quantity"])-row["discount"] for row in self.cart.values())
             discount_base = max(0, discount_base)
-            tx_discount = int((Decimal(discount_base)*Decimal(min(100, self.pos_discount.value()))/Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)) if self.discount_mode.currentText() == "%" else self.pos_discount.value()
+            tx_discount = svc.money(Decimal(discount_base)*Decimal(min(100, self.pos_discount.value()))/Decimal(100)) if self.discount_mode.currentText() == "%" else self.pos_discount.value()
             sale, summary = svc.checkout(self.user, list(self.cart.values()), self.pos_paid.value(), tx_discount)
         except Exception as exc:
             QMessageBox.warning(self, "Transaksi belum diproses", str(exc))
@@ -1019,15 +1095,23 @@ class MainWindow(QMainWindow):
             items = s.query(SaleItem).filter_by(sale_id=sale_id).all()
             store = svc.setting(s, "store_name", "Toko Saya")
             address = svc.setting(s, "store_address", "")
+            phone = svc.setting(s, "store_phone", "")
             note = svc.setting(s, "receipt_note", "Terima kasih telah berbelanja")
+            if not sale:
+                QMessageBox.warning(self, "Transaksi tidak ditemukan", "Data transaksi tidak tersedia untuk dibuatkan struk.")
+                return
             title = sale.number
             date_text = sale.created_at.strftime("%d/%m/%Y %H:%M")
             total, paid, change, tax = sale.total, sale.paid, sale.change, sale.tax
             cashier = sale.user.name
-            html = f"<h2 style='text-align:center'>{escape(store)}</h2><p style='text-align:center'>{escape(address)}</p><p>{escape(title)}<br>{date_text}<br>Kasir: {escape(cashier)}</p><hr><table width='100%'>"
+            html = f"<h2 style='text-align:center'>{escape(store)}</h2><p style='text-align:center'>{escape(address)}<br>{escape(phone)}</p><p>{escape(title)}<br>{date_text}<br>Kasir: {escape(cashier)}</p><hr><table width='100%'>"
             for item in items:
-                html += f"<tr><td>{escape(item.product_name)} × {Decimal(item.quantity):g}</td><td align='right'>{svc.rupiah(item.line_total)}</td></tr>"
-            html += f"</table><hr><p>Pajak: {svc.rupiah(tax)}<br><b>Total: {svc.rupiah(total)}</b><br>Tunai: {svc.rupiah(paid)}<br>Kembalian: {svc.rupiah(change)}</p><p style='text-align:center'>{escape(note)}</p>"
+                html += f"<tr><td>{escape(item.product_name)} × {Decimal(item.quantity):g}<br><small>Harga {svc.rupiah(item.unit_price)} · Diskon {svc.rupiah(item.discount)}</small></td><td align='right'>{svc.rupiah(item.line_total)}</td></tr>"
+            safe_note = escape(note).replace("\n", "<br>")
+            html += (f"</table><hr><p>Subtotal: {svc.rupiah(sale.subtotal)}<br>Diskon produk: {svc.rupiah(sale.item_discount)}"
+                     f"<br>Diskon transaksi: {svc.rupiah(sale.transaction_discount)}<br>Pajak: {svc.rupiah(tax)}"
+                     f"<br><b>Total: {svc.rupiah(total)}</b><br>Tunai: {svc.rupiah(paid)}<br>Kembalian: {svc.rupiah(change)}</p>"
+                     f"<p style='text-align:center'>{safe_note}</p>")
         dialog = QDialog(self); dialog.setWindowTitle("Pratinjau struk"); dialog.resize(520, 650)
         box = QVBoxLayout(dialog)
         preview = QTextBrowser(); preview.setHtml(html); box.addWidget(preview, 1)
@@ -1036,14 +1120,20 @@ class MainWindow(QMainWindow):
         def save_pdf():
             path, _ = QFileDialog.getSaveFileName(dialog, "Simpan struk", f"{title}.pdf", "PDF (*.pdf)")
             if path:
-                svc.create_receipt_pdf(path, sale_id)
-                QMessageBox.information(dialog, "Struk tersimpan", f"File disimpan di:\n{path}")
+                try:
+                    svc.create_receipt_pdf(path, sale_id)
+                    QMessageBox.information(dialog, "Struk tersimpan", f"File disimpan di:\n{path}")
+                except Exception as exc:
+                    QMessageBox.warning(dialog, "Struk gagal disimpan", str(exc))
         def print_receipt():
-            printer = QPrinter(QPrinter.PrinterMode.HighResolution)
-            printer.setPageSize(QPrinter.PageSize.A4)
-            print_dialog = QPrintDialog(printer, dialog)
-            if print_dialog.exec() == QDialog.DialogCode.Accepted:
-                QTextDocument(preview.toHtml()).print(printer)
+            try:
+                printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+                printer.setPageSize(QPrinter.PageSize.A4)
+                print_dialog = QPrintDialog(printer, dialog)
+                if print_dialog.exec() == QDialog.DialogCode.Accepted:
+                    QTextDocument(preview.toHtml()).print(printer)
+            except Exception as exc:
+                QMessageBox.warning(dialog, "Cetak struk gagal", str(exc))
         save.clicked.connect(save_pdf); print_btn.clicked.connect(print_receipt); close.clicked.connect(dialog.accept)
         dialog.exec()
 
@@ -1121,6 +1211,9 @@ class MainWindow(QMainWindow):
             return
         with SessionLocal() as s:
             product = s.get(Product, pid)
+            if not product:
+                QMessageBox.warning(self, "Produk tidak ditemukan", "Muat ulang daftar produk sebelum mengubahnya.")
+                return
             dialog = ProductDialog(self, product)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             try:
@@ -1216,7 +1309,8 @@ class MainWindow(QMainWindow):
         dialog = QDialog(self); dialog.setWindowTitle("Catat pengeluaran operasional")
         root = QVBoxLayout(dialog); form = QFormLayout()
         category = QComboBox(); category.setEditable(True); category.addItems(["Listrik", "Transportasi", "Perlengkapan", "Sewa", "Lainnya"])
-        description = QLineEdit(); amount = money_input()
+        description = QLineEdit(); description.setMaxLength(4000); amount = money_input()
+        category.lineEdit().setMaxLength(100)
         form.addRow("Kategori", category); form.addRow("Deskripsi", description); form.addRow("Nominal", amount); root.addLayout(form)
         buttons = QDialogButtonBox(QDialogButtonBox.Cancel | QDialogButtonBox.Save); buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); root.addWidget(buttons)
         if dialog.exec() == QDialog.DialogCode.Accepted:
@@ -1259,22 +1353,38 @@ class MainWindow(QMainWindow):
             self.refresh_shifts()
         except Exception as exc: QMessageBox.warning(self, "Shift belum ditutup", str(exc))
 
-    def refresh_report(self):
-        if not hasattr(self, "report_values"): return
+    def refresh_report(self) -> bool:
+        if not hasattr(self, "report_values"):
+            return False
+        try:
+            svc.require_role(self.user, "Owner", "Admin")
+        except Exception as exc:
+            QMessageBox.warning(self, "Akses ditolak", str(exc))
+            return False
         start, end = self.report_start.date().toPython(), self.report_end.date().toPython()
         if end < start:
             QMessageBox.warning(self, "Rentang tanggal", "Tanggal akhir harus sama atau setelah tanggal awal.")
-            return
-        self.current_report = svc.make_report(start, end)
+            return False
+        try:
+            current_report = svc.make_report(start, end)
+            report_title = self.report_kind.currentText()
+            report_headers, report_rows = self.report_detail_data(start, end, report_title, current_report)
+        except Exception as exc:
+            self.report_filter = None
+            QMessageBox.warning(self, "Laporan gagal dimuat", str(exc))
+            return False
+        self.current_report = current_report
         for key, label in self.report_values.items():
             value = self.current_report.get(key, 0)
             label.setText(str(value) if key == "transactions" else svc.rupiah(value))
         self.report_period = (start, end)
-        self.report_title = self.report_kind.currentText()
-        self.report_headers, self.report_rows = self.report_detail_data(start, end, self.report_title, self.current_report)
+        self.report_title = report_title
+        self.report_headers, self.report_rows = report_headers, report_rows
         self.report_details.setColumnCount(len(self.report_headers))
         self.report_details.setHorizontalHeaderLabels(self.report_headers)
         set_rows(self.report_details, self.report_rows)
+        self.report_filter = (start, end, self.report_title)
+        return True
 
     def report_detail_data(self, start: date, end: date, kind: str, summary: dict) -> tuple[list[str], list[list[str]]]:
         if kind == "Penjualan & laba":
@@ -1292,7 +1402,7 @@ class MainWindow(QMainWindow):
             headers = ["Produk", "SKU", "Kategori", "Stok", "Satuan", "HPP rata-rata", "Nilai stok", "Status"]
             with SessionLocal() as s:
                 products = s.query(Product).order_by(Product.name).all()
-                rows = [[p.name, p.sku, p.category.name if p.category else "—", f"{Decimal(p.stock):g}", p.unit, svc.rupiah(p.cost), svc.rupiah(int(Decimal(p.stock)*p.cost)), "Aktif" if p.active else "Nonaktif"] for p in products]
+                rows = [[p.name, p.sku, p.category.name if p.category else "—", f"{Decimal(p.stock):g}", p.unit, svc.rupiah(p.cost), svc.rupiah(svc.round_money(Decimal(p.stock)*p.cost)), "Aktif" if p.active else "Nonaktif"] for p in products]
         elif kind == "Pergerakan stok":
             headers = ["Waktu", "Produk", "Jenis", "Perubahan", "Stok akhir", "Alasan", "Pengguna"]
             with SessionLocal() as s:
@@ -1315,15 +1425,17 @@ class MainWindow(QMainWindow):
             headers = ["Jenis", "Nomor", "Waktu", "Transaksi asal", "Nominal / alasan"]
             with SessionLocal() as s:
                 refunds = s.query(Refund).options(joinedload(Refund.sale)).filter(Refund.created_at >= datetime.combine(start, datetime.min.time()), Refund.created_at < datetime.combine(end+timedelta(days=1), datetime.min.time())).order_by(Refund.created_at.desc()).all()
-                voids = s.query(Sale).filter(Sale.status == "Void", Sale.created_at >= datetime.combine(start, datetime.min.time()), Sale.created_at < datetime.combine(end+timedelta(days=1), datetime.min.time())).all()
+                voids = s.query(Sale).filter(Sale.status == "Void", Sale.voided_at >= datetime.combine(start, datetime.min.time()), Sale.voided_at < datetime.combine(end+timedelta(days=1), datetime.min.time())).order_by(Sale.voided_at.desc()).all()
                 rows = [["Refund", r.number, r.created_at.strftime("%d/%m/%Y %H:%M"), r.sale.number, f"{svc.rupiah(r.amount)} · {r.reason}"] for r in refunds]
-                rows.extend([["Void", x.number, x.created_at.strftime("%d/%m/%Y %H:%M"), x.number, x.void_reason] for x in voids])
+                rows.extend([["Void", x.number, x.voided_at.strftime("%d/%m/%Y %H:%M"), x.number, x.void_reason] for x in voids if x.voided_at])
         return headers, rows
 
     def export_report(self, kind: str):
-        if not hasattr(self, "current_report") or getattr(self, "report_period", None) != (self.report_start.date().toPython(), self.report_end.date().toPython()):
-            self.refresh_report()
-        if not hasattr(self, "current_report"): return
+        requested_filter = (self.report_start.date().toPython(), self.report_end.date().toPython(), self.report_kind.currentText())
+        if getattr(self, "report_filter", None) != requested_filter and not self.refresh_report():
+            return
+        if not hasattr(self, "current_report"):
+            return
         extension = "pdf" if kind == "PDF" else "xlsx"
         path, _ = QFileDialog.getSaveFileName(self, f"Ekspor {kind}", f"laporan-{date.today():%Y%m%d}.{extension}", f"{kind} (*.{extension})")
         if path:
@@ -1334,6 +1446,12 @@ class MainWindow(QMainWindow):
 
     def refresh_users(self):
         if "users" not in self.tables: return
+        try:
+            svc.require_role(self.user, "Owner")
+        except Exception as exc:
+            QMessageBox.warning(self, "Akses ditolak", str(exc))
+            set_rows(self.tables["users"], [])
+            return
         with SessionLocal() as s:
             rows = s.query(User).order_by(User.name).all()
             set_rows(self.tables["users"], [[x.id, x.name, x.username, x.role, "Aktif" if x.active else "Nonaktif", x.created_at.strftime("%d/%m/%Y")] for x in rows], (0,))
@@ -1345,6 +1463,11 @@ class MainWindow(QMainWindow):
             except Exception as exc: QMessageBox.warning(self, "Pengguna belum tersimpan", str(exc))
 
     def toggle_user(self):
+        try:
+            svc.require_role(self.user, "Owner")
+        except Exception as exc:
+            QMessageBox.warning(self, "Akses ditolak", str(exc))
+            return
         uid = selected_id(self.tables["users"])
         if not uid: return
         if uid == self.user.id:
@@ -1358,6 +1481,11 @@ class MainWindow(QMainWindow):
         self.refresh_users()
 
     def load_settings(self):
+        try:
+            svc.require_role(self.user, "Owner")
+        except Exception as exc:
+            QMessageBox.warning(self, "Akses ditolak", str(exc))
+            return
         with SessionLocal() as s:
             self.store_name.setText(svc.setting(s, "store_name", "Toko Saya"))
             self.store_address.setText(svc.setting(s, "store_address", ""))
@@ -1370,42 +1498,72 @@ class MainWindow(QMainWindow):
         if not self.store_name.text().strip():
             QMessageBox.warning(self, "Nama toko wajib", "Isi nama toko terlebih dahulu.")
             return
-        for key, value in [("store_name", self.store_name.text().strip()), ("store_address", self.store_address.text().strip()),
-                           ("store_phone", self.store_phone.text().strip()), ("receipt_note", self.receipt_note.text().strip()),
-                           ("tax_enabled", "true" if self.tax_enabled.isChecked() else "false"), ("tax_rate", str(self.tax_rate.value()))]:
-            svc.set_setting(key, value, self.user)
-        QMessageBox.information(self, "Pengaturan tersimpan", "Identitas toko dan pajak berhasil diperbarui.")
+        values = {"store_name": self.store_name.text().strip(), "store_address": self.store_address.text().strip(),
+                  "store_phone": self.store_phone.text().strip(), "receipt_note": self.receipt_note.text().strip(),
+                  "tax_enabled": "true" if self.tax_enabled.isChecked() else "false", "tax_rate": str(self.tax_rate.value())}
+        try:
+            svc.update_settings(values, self.user)
+            QMessageBox.information(self, "Pengaturan tersimpan", "Identitas toko dan pajak berhasil diperbarui.")
+        except Exception as exc:
+            QMessageBox.warning(self, "Pengaturan belum tersimpan", str(exc))
 
     def refresh_audit(self):
         if "audit" not in self.tables: return
+        try:
+            svc.require_role(self.user, "Owner", "Admin")
+        except Exception as exc:
+            QMessageBox.warning(self, "Akses ditolak", str(exc))
+            set_rows(self.tables["audit"], [])
+            return
         with SessionLocal() as s:
             rows = s.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(500).all()
             set_rows(self.tables["audit"], [[x.created_at.strftime("%d/%m/%Y %H:%M:%S"), x.username, x.action, x.detail] for x in rows])
 
     def backup_action(self):
+        try:
+            svc.require_role(self.user, "Owner")
+        except Exception as exc:
+            QMessageBox.warning(self, "Akses ditolak", str(exc))
+            return
         path, _ = QFileDialog.getSaveFileName(self, "Simpan backup database", f"kasir-backup-{datetime.now():%Y%m%d-%H%M}.db", "Database SQLite (*.db)")
         if not path: return
         try:
-            with session_scope() as s: svc.audit(s, self.user, "Backup dibuat", path)
             backup_database(path)
+            try:
+                with session_scope() as s: svc.audit(s, self.user, "Backup dibuat", path)
+            except Exception as exc:
+                QMessageBox.warning(self, "Backup dibuat", f"File backup sudah tersimpan di:\n{path}\n\nCatatan audit tidak dapat disimpan: {exc}")
+                return
             QMessageBox.information(self, "Backup berhasil", f"Salinan database tersimpan di:\n{path}")
         except Exception as exc: QMessageBox.warning(self, "Backup gagal", str(exc))
 
     def restore_action(self):
+        try:
+            svc.require_role(self.user, "Owner")
+        except Exception as exc:
+            QMessageBox.warning(self, "Akses ditolak", str(exc))
+            return
         path, _ = QFileDialog.getOpenFileName(self, "Pilih backup Kasir Desktop", "", "Database SQLite (*.db *.sqlite)")
         if not path: return
         if QMessageBox.question(self, "Konfirmasi restore", "Database aktif akan diganti. Backup otomatis database saat ini akan dibuat terlebih dahulu. Lanjutkan?") != QMessageBox.StandardButton.Yes:
             return
         try:
-            safety = DATABASE_PATH.with_name(f"kasir-sebelum-restore-{datetime.now():%Y%m%d-%H%M%S}.db")
+            safety = DATABASE_PATH.with_name(f"kasir-sebelum-restore-{datetime.now():%Y%m%d-%H%M%S-%f}.db")
             backup_database(safety)
             restore_database(path)
+        except Exception as exc:
+            safety_note = f"\n\nBackup otomatis: {safety}" if "safety" in locals() and safety.exists() else ""
+            QMessageBox.warning(self, "Restore gagal", f"Database aktif tidak diganti.\n\n{exc}{safety_note}")
+            return
+        audit_note = ""
+        try:
             with session_scope() as s:
                 restored_actor = s.query(User).filter_by(username=self.user.username).first()
                 svc.audit(s, restored_actor, "Database dipulihkan", f"Sumber {path} · salinan sebelum restore {safety}")
-            QMessageBox.information(self, "Restore selesai", f"Database telah dipulihkan. Aplikasi akan ditutup agar Anda dapat masuk kembali dengan akun dari backup.\n\nSalinan sebelum restore:\n{safety}")
-            QApplication.instance().quit()
-        except Exception as exc: QMessageBox.warning(self, "Restore gagal", str(exc))
+        except Exception as exc:
+            audit_note = f"\n\nCatatan audit pemulihan tidak tersimpan: {exc}"
+        QMessageBox.information(self, "Restore selesai", f"Database telah dipulihkan. Aplikasi akan ditutup agar Anda dapat masuk kembali dengan akun dari backup.\n\nSalinan sebelum restore:\n{safety}{audit_note}")
+        QApplication.instance().quit()
 
     def do_logout(self):
         svc.logout(self.user)
